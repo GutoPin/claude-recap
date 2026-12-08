@@ -56,17 +56,21 @@ struct Install {
 }
 
 /// Most used first, then by name.
-pub fn discover(root: &Path, folders: &[Folder]) -> Vec<Skill> {
+pub fn discover(roots: &[PathBuf], folders: &[Folder]) -> Vec<Skill> {
     // Collected first and read together, because project folders can sit on
     // a slow mount (a Windows drive under WSL) where each file costs ~20 ms.
     let mut wanted: Vec<(PathBuf, String, Source)> = Vec::new();
-    for file in skill_files(&root.join("skills"), 1) {
-        wanted.push((file, String::new(), Source::User));
+    for root in roots {
+        for file in skill_files(&root.join("skills"), 1) {
+            wanted.push((file, String::new(), Source::User));
+        }
     }
-    let installed = std::fs::read_to_string(root.join("plugins/installed_plugins.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Installed>(&text).ok());
-    for (key, installs) in installed.map(|i| i.plugins).unwrap_or_default() {
+    let installed = roots.iter().filter_map(|root| {
+        std::fs::read_to_string(root.join("plugins/installed_plugins.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Installed>(&text).ok())
+    });
+    for (key, installs) in installed.flat_map(|i| i.plugins) {
         let plugin = key.split('@').next().unwrap_or(&key).to_string();
         for dir in installs.into_iter().filter_map(|i| i.install_path) {
             for file in skill_files(&dir, PLUGIN_SEARCH_DEPTH) {
@@ -207,7 +211,7 @@ mod tests {
     #[test]
     fn lists_installed_skills_with_their_usage() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let rows: Vec<_> = lib
             .skills()
             .iter()
@@ -268,6 +272,6 @@ mod tests {
 
     #[test]
     fn a_missing_data_directory_has_no_skills() {
-        assert!(discover(Path::new("/nonexistent/claude-recap"), &[]).is_empty());
+        assert!(discover(&["/nonexistent/claude-recap".into()], &[]).is_empty());
     }
 }

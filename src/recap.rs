@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
+use std::path::Path;
 
 use chrono::{DateTime, Datelike, TimeZone, Utc};
 
@@ -325,6 +326,12 @@ where
     if let Some(branch) = &session.branch {
         resume = format!("branch {branch} · {resume}");
     }
+    if let Some(name) = crate::store::profile_of(session).and_then(Path::file_name) {
+        // ~/.claude-codea1 reads as "codea1", ~/.claude as "claude".
+        let name = name.to_string_lossy();
+        let name = name.trim_start_matches(".claude-").trim_start_matches('.');
+        resume = format!("{resume} · profile {name}");
+    }
     rows.push((Tone::Dim, resume));
 
     if !session.prompts.is_empty() {
@@ -395,7 +402,8 @@ fn cut(text: &str, width: usize) -> String {
 /// The folder list printed when output is piped.
 pub fn folders_table(lib: &Library, now: DateTime<Utc>) -> String {
     if lib.folders.is_empty() {
-        return format!("No sessions in {}\n", lib.root.display());
+        let roots: Vec<String> = lib.roots.iter().map(|r| r.display().to_string()).collect();
+        return format!("No sessions in {}\n", roots.join(", "));
     }
     let paths: Vec<String> = lib.folders.iter().map(|f| tilde(&f.path)).collect();
     let width = paths
@@ -466,7 +474,7 @@ mod tests {
     #[test]
     fn folder_recap() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let text = to_text(&folder_rows(&lib.folders[0], now(), &Utc));
         assert_eq!(
             text,
@@ -492,14 +500,15 @@ mod tests {
     #[test]
     fn session_recap() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let text = to_text(&session_rows(&lib.folders[0].sessions[1], now(), &Utc));
+        let profile = fx.0.file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(
-            text,
+            text.replace(&profile, "{profile}"),
             "Cart and checkout\n\
              Mar 1, 10:00 to 10:20 · active 25m · claude-opus-5\n\
              $3.25 · 2 prompts · tokens 20 in, 400 out, 2.0k cache read, 400 cache write\n\
-             branch main · claude --resume aaaa-1111\n\
+             branch main · claude --resume aaaa-1111 · profile {profile}\n\
              \n\
              Prompts\n\
              10:00  add a cart page\n\
@@ -520,7 +529,7 @@ mod tests {
     #[test]
     fn times_follow_the_given_zone() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let lima = chrono::FixedOffset::west_opt(5 * 3600).unwrap();
         let text = to_text(&session_rows(&lib.folders[1].sessions[0], now(), &lima));
         assert!(text.contains("Feb 10, 13:00 to 13:00"), "{text}");
@@ -531,7 +540,7 @@ mod tests {
     #[test]
     fn skill_recap() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let text = to_text(&skill_rows(&lib.skills()[0], now()));
         assert!(text.starts_with(
             "frontend-design\nuser · used 1 time · last used 3d ago\n\nGuidance for distinctive visual design.\n\nUsed in\n   1  shop\n"
@@ -544,7 +553,7 @@ mod tests {
     #[test]
     fn tables() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         assert_eq!(
             folders_table(&lib, now()),
             "FOLDER       SESSIONS  LAST ACTIVE       COST\n\
@@ -584,7 +593,7 @@ mod tests {
     #[test]
     fn a_period_recap_and_its_markdown() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let week =
             crate::store::active_since(&lib.folders, Some(now() - chrono::TimeDelta::days(7)));
         let rows = period_rows(&week, "last 7 days", now(), &Utc);

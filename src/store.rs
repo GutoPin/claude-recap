@@ -116,8 +116,9 @@ impl Folder {
 
 #[derive(Debug, Serialize)]
 pub struct Library {
+    /// The Claude Code data directories read, one per profile.
     #[serde(skip)]
-    pub root: PathBuf,
+    pub roots: Vec<PathBuf>,
     /// Most recently active first.
     pub folders: Vec<Folder>,
     /// Filled on first use: finding skills can take seconds when a project
@@ -133,7 +134,7 @@ fn skills_of<S: serde::Serializer>(cell: &OnceLock<Vec<Skill>>, s: S) -> Result<
 impl Library {
     pub fn skills(&self) -> &[Skill] {
         self.skills
-            .get_or_init(|| skills::discover(&self.root, &self.folders))
+            .get_or_init(|| skills::discover(&self.roots, &self.folders))
     }
 }
 
@@ -151,42 +152,72 @@ pub fn default_dir() -> Option<PathBuf> {
         .or_else(|| home().map(|h| h.join(".claude")))
 }
 
-/// `--dir`, then `CLAUDE_CONFIG_DIR`, then `~/.claude`.
-pub fn config_dir(flag: Option<PathBuf>) -> Result<PathBuf, String> {
-    let dir = flag
-        .or_else(default_dir)
-        .ok_or("could not find a home directory, pass --dir")?;
-    if !dir.join("projects").is_dir() {
-        return Err(format!(
-            "no Claude Code sessions in {} (pass --dir or set CLAUDE_CONFIG_DIR)",
-            dir.display()
-        ));
+/// The `--dir` values when given. Otherwise every profile: `CLAUDE_CONFIG_DIR`,
+/// `~/.claude` and each `~/.claude-*` directory with sessions in it.
+pub fn config_dirs(flags: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    if !flags.is_empty() {
+        if let Some(dir) = flags.iter().find(|d| !d.join("projects").is_dir()) {
+            return Err(format!("no Claude Code sessions in {}", dir.display()));
+        }
+        return Ok(flags);
     }
-    Ok(dir)
+    let mut dirs: Vec<PathBuf> = default_dir().into_iter().collect();
+    if let Some(home) = home() {
+        dirs.push(home.join(".claude"));
+        let mut profiles: Vec<PathBuf> = std::fs::read_dir(&home)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".claude-"))
+            .map(|e| e.path())
+            .collect();
+        profiles.sort();
+        dirs.extend(profiles);
+    }
+    let mut seen = Vec::new();
+    dirs.retain(|d| {
+        let real = std::fs::canonicalize(d).unwrap_or_else(|_| d.clone());
+        let new = d.join("projects").is_dir() && !seen.contains(&real);
+        seen.push(real);
+        new
+    });
+    if dirs.is_empty() {
+        return Err(
+            "no Claude Code sessions in ~/.claude (pass --dir or set CLAUDE_CONFIG_DIR)".into(),
+        );
+    }
+    Ok(dirs)
 }
 
-pub fn load(root: &Path) -> Result<Library, String> {
-    let projects = root.join("projects");
-    let entries =
-        std::fs::read_dir(&projects).map_err(|e| format!("{}: {e}", projects.display()))?;
+/// The data directory a session was read from: `<root>/projects/<folder>/<id>.jsonl`.
+pub fn profile_of(session: &Session) -> Option<&Path> {
+    session.file.ancestors().nth(3)
+}
 
+pub fn load(roots: &[PathBuf]) -> Result<Library, String> {
+    // Keyed by project directory name, so a folder used from two profiles
+    // becomes one folder with the sessions of both.
     let mut groups: Vec<(String, Vec<PathBuf>)> = Vec::new();
-    for entry in entries.flatten() {
-        let Ok(files) = std::fs::read_dir(entry.path()) else {
-            continue;
-        };
-        let transcripts: Vec<PathBuf> = files
-            .flatten()
-            .map(|f| f.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-            .collect();
-        if !transcripts.is_empty() {
-            groups.push((
-                entry.file_name().to_string_lossy().into_owned(),
-                transcripts,
-            ));
+    for root in roots {
+        let projects = root.join("projects");
+        let entries =
+            std::fs::read_dir(&projects).map_err(|e| format!("{}: {e}", projects.display()))?;
+        for entry in entries.flatten() {
+            let Ok(files) = std::fs::read_dir(entry.path()) else {
+                continue;
+            };
+            let transcripts = files
+                .flatten()
+                .map(|f| f.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "jsonl"));
+            let key = entry.file_name().to_string_lossy().into_owned();
+            match groups.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, files)) => files.extend(transcripts),
+                None => groups.push((key, transcripts.collect())),
+            }
         }
     }
+    groups.retain(|(_, files)| !files.is_empty());
 
     let all: Vec<&PathBuf> = groups.iter().flat_map(|(_, files)| files).collect();
     let mut parsed = parse_all(&all).into_iter();
@@ -215,7 +246,7 @@ pub fn load(root: &Path) -> Result<Library, String> {
     });
 
     Ok(Library {
-        root: root.to_path_buf(),
+        roots: roots.to_vec(),
         folders,
         skills: OnceLock::new(),
     })
@@ -393,7 +424,7 @@ pub mod tests {
     #[test]
     fn groups_sessions_by_folder_newest_first() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
 
         let folders: Vec<_> = lib
             .folders
@@ -420,9 +451,31 @@ pub mod tests {
     #[test]
     fn config_dir_must_hold_sessions() {
         let fx = fixture();
-        assert_eq!(config_dir(Some(fx.0.clone())), Ok(fx.0.clone()));
-        let err = config_dir(Some(fx.0.join("nope"))).unwrap_err();
+        assert_eq!(config_dirs(vec![fx.0.clone()]), Ok(vec![fx.0.clone()]));
+        let err = config_dirs(vec![fx.0.clone(), fx.0.join("nope")]).unwrap_err();
         assert!(err.contains("no Claude Code sessions"), "{err}");
+    }
+
+    #[test]
+    fn two_profiles_share_a_folder() {
+        let fx = fixture();
+        let other = fx.0.with_extension("profile2");
+        let _ = std::fs::remove_dir_all(&other);
+        let shop = other.join("projects/-work-shop");
+        std::fs::create_dir_all(&shop).unwrap();
+        std::fs::copy(
+            fx.0.join("projects/-work-shop/aaaa-1111.jsonl"),
+            shop.join("eeee-5555.jsonl"),
+        )
+        .unwrap();
+
+        let lib = load(&[fx.0.clone(), other.clone()]).unwrap();
+        assert_eq!(lib.folders.len(), 2);
+        let shop = lib.folders.iter().find(|f| f.path == "/work/shop").unwrap();
+        assert_eq!(shop.sessions.len(), 3);
+        let profiles: Vec<_> = shop.sessions.iter().filter_map(profile_of).collect();
+        assert!(profiles.contains(&other.as_path()) && profiles.contains(&fx.0.as_path()));
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     #[test]
@@ -440,7 +493,7 @@ pub mod tests {
         assert_eq!(Period::Year.next(), Period::All);
 
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let week = active_since(&lib.folders, Period::Week.since(now, &Utc));
         assert_eq!(week.len(), 1);
         assert_eq!(week[0].path, "/work/shop");

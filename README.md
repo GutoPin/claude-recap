@@ -107,7 +107,9 @@ FOLDER              SESSIONS  LAST ACTIVE       COST
 
 ### Where it looks
 
-`claude-recap` reads the Claude Code data directory: `--dir` if you pass it, then `$CLAUDE_CONFIG_DIR`, then `~/.claude`.
+`claude-recap` reads every Claude Code profile it finds: `$CLAUDE_CONFIG_DIR`, `~/.claude` and any `~/.claude-*` directory with sessions in it. A folder used from two profiles shows up once, with the sessions of both, and each session recap names its profile. Resuming a session opens it with the profile it came from.
+
+To read only some profiles, pass `--dir` once for each: `claude-recap --dir ~/.claude-work`.
 
 ## Make it yours
 

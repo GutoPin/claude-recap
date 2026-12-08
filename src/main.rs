@@ -19,9 +19,10 @@ use store::{Folder, Library, Period, active_since};
 #[derive(Parser)]
 #[command(name = "claude-recap", version = env!("RECAP_VERSION"))]
 struct Args {
-    /// Claude Code data directory [default: $CLAUDE_CONFIG_DIR or ~/.claude]
+    /// Claude Code data directory, repeat for more [default: every profile,
+    /// $CLAUDE_CONFIG_DIR, ~/.claude and ~/.claude-*]
     #[arg(long, global = true, value_name = "DIR")]
-    dir: Option<PathBuf>,
+    dir: Vec<PathBuf>,
 
     /// Print JSON instead of text
     #[arg(long, global = true)]
@@ -87,8 +88,8 @@ fn run(args: Args) -> Result<(), String> {
         Some(path) => config::load(path)?,
         None => config::Config::default(),
     };
-    let root = store::config_dir(args.dir)?;
-    let lib = store::load(&root)?;
+    let roots = store::config_dirs(args.dir)?;
+    let lib = store::load(&roots)?;
     let now = Utc::now();
     let period = args.since.unwrap_or_default();
     let since = period.since(now, &Local);
@@ -115,7 +116,7 @@ fn run(args: Args) -> Result<(), String> {
             std::thread::spawn(|| lib.skills());
             let look = config.look(config::truecolor());
             match tui::run(lib, look, period).map_err(|e| e.to_string())? {
-                Some(session) => resume(&session, &lib.root),
+                Some(session) => resume(&session),
                 None => Ok(()),
             }
         }
@@ -157,8 +158,9 @@ fn run(args: Args) -> Result<(), String> {
 }
 
 /// Hands the terminal to `claude --resume`. It runs in the folder the session
-/// was started in, because Claude Code looks sessions up by folder.
-fn resume(session: &Session, root: &Path) -> Result<(), String> {
+/// was started in, because Claude Code looks sessions up by folder, and with
+/// the profile the session belongs to.
+fn resume(session: &Session) -> Result<(), String> {
     let dir = session
         .cwd
         .as_deref()
@@ -168,12 +170,17 @@ fn resume(session: &Session, root: &Path) -> Result<(), String> {
             "{dir} no longer exists, so the session cannot be resumed there"
         ));
     }
+    let root = store::profile_of(session).ok_or("this session has no profile directory")?;
     // Made absolute because claude runs in another directory.
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut claude = Process::new("claude");
     claude.args(["--resume", &session.id]).current_dir(dir);
-    // Only when needed: setting it also moves where Claude Code keeps its login.
-    if store::default_dir().and_then(|d| std::fs::canonicalize(d).ok()) != Some(root.clone()) {
+    // ~/.claude goes without the variable: setting it, even to ~/.claude,
+    // moves where Claude Code keeps its login.
+    let home = store::home().and_then(|h| std::fs::canonicalize(h.join(".claude")).ok());
+    if home.as_ref() == Some(&root) {
+        claude.env_remove("CLAUDE_CONFIG_DIR");
+    } else {
         claude.env("CLAUDE_CONFIG_DIR", &root);
     }
     claude
@@ -232,7 +239,7 @@ mod tests {
     #[test]
     fn finds_a_folder_by_path_or_name() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         assert_eq!(
             find_folder(&lib, Some("/work/shop")).unwrap().path,
             "/work/shop"

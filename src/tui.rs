@@ -676,7 +676,7 @@ mod tests {
     #[test]
     fn folders_then_sessions_then_back() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let mut app = App::new(&lib, now());
 
         let text = screen(&mut app, 120, 30);
@@ -741,7 +741,7 @@ mod tests {
     #[test]
     fn enter_on_a_session_picks_it_to_resume() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let mut app = App::new(&lib, now());
         press(&mut app, "\n/cart\n");
         let text = screen(&mut app, 120, 30);
@@ -753,7 +753,7 @@ mod tests {
     #[test]
     fn skills_are_one_key_away_from_anywhere() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let mut app = App::new(&lib, now());
 
         press(&mut app, "\ns");
@@ -789,7 +789,7 @@ mod tests {
     #[test]
     fn filter_narrows_the_current_list() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let mut app = App::new(&lib, now());
 
         press(&mut app, "/NOTE");
@@ -817,7 +817,7 @@ mod tests {
     #[test]
     fn panels_are_surfaces_with_a_shadow() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let mut app = App::new(&lib, now());
         let look = app.look.clone();
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
@@ -842,7 +842,7 @@ mod tests {
     #[test]
     fn narrow_and_tiny_terminals() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let mut app = App::new(&lib, now());
         assert_has(
             &screen(&mut app, 60, 24),
@@ -856,7 +856,7 @@ mod tests {
     #[test]
     fn recap_scrolls_and_stops_at_the_end() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let mut app = App::new(&lib, now());
         press(&mut app, "\nj");
         let top = screen(&mut app, 120, 12);
@@ -876,7 +876,7 @@ mod tests {
     #[test]
     fn an_empty_library_draws() {
         let lib = Library {
-            root: "/nowhere".into(),
+            roots: Vec::new(),
             folders: Vec::new(),
             skills: Vec::new().into(),
         };
@@ -892,7 +892,7 @@ mod tests {
     #[test]
     fn q_quits_unless_typing() {
         let lib = Library {
-            root: "/nowhere".into(),
+            roots: Vec::new(),
             folders: Vec::new(),
             skills: Vec::new().into(),
         };
@@ -942,7 +942,7 @@ mod tests {
     #[test]
     fn t_narrows_everything_to_a_period() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let mut app = App::new(&lib, now());
 
         press(&mut app, "t");
@@ -982,7 +982,7 @@ mod tests {
     #[test]
     fn the_folder_filter_searches_every_prompt() {
         let fx = fixture();
-        let lib = load(&fx.0).unwrap();
+        let lib = load(std::slice::from_ref(&fx.0)).unwrap();
         let mut app = App::new(&lib, now());
 
         press(&mut app, "/checkout\n");
